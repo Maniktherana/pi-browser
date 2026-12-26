@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,7 @@ import {
 } from '@earendil-works/pi-coding-agent'
 import { fileURLToPath } from 'node:url'
 import { webURL } from '../browser.ts'
+import { BrowserClient } from '../client.ts'
 import { timestamps } from '../video.ts'
 
 test('navigation only accepts HTTP(S) without embedded credentials', () => {
@@ -28,9 +29,58 @@ test('samples exclude the end of the video', () => {
   assert.throws(() => timestamps(5, { start: 5 }))
 })
 
+test('a profile keeps live tabs between Pi processes and site settings after Chrome quits', async (t) => {
+  process.env.PI_BROWSER_HEADED = '0'
+  const dir = mkdtempSync(join(tmpdir(), 'pi-profile-'))
+  const server = createServer((_, res) => {
+    res.setHeader('Content-Type', 'text/html')
+    res.end(
+      `<script>document.title = localStorage.theme || 'first visit'; localStorage.theme = 'dark'</script>`,
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const url = `http://127.0.0.1:${address.port}/`
+  const client = new BrowserClient('lead', 'test', dir)
+  const peer = new BrowserClient('peer', 'test', dir)
+  const other = new BrowserClient('lead', 'other', dir)
+  t.after(async () => {
+    await Promise.all([client.call('quit', {}), other.call('quit', {})])
+    server.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  assert.throws(() => new BrowserClient('lead', '../escape', dir))
+  assert.deepEqual(await client.call('tabs', {}), [])
+  const output = await new Promise<string>((resolve, reject) => {
+    const script = `import {BrowserClient} from ${JSON.stringify(new URL('../client.ts', import.meta.url).href)};
+      const c = new BrowserClient('lead','test', ${JSON.stringify(dir)});
+      console.log(JSON.stringify(await c.call('open',{url:${JSON.stringify(url)}})));
+      await c.disconnect()`
+    execFile(process.execPath, ['--input-type=module', '-e', script], { timeout: 20000 }, (error, stdout) =>
+      error ? reject(error) : resolve(stdout),
+    )
+  })
+  const first = JSON.parse(output)
+  assert.equal(first.title, 'first visit')
+  assert.deepEqual(await client.call('tabs', {}), [first])
+  assert.deepEqual(await client.call('focus', { tab: first.tab }), { ok: true })
+  await client.disconnect()
+  assert.deepEqual(await peer.call('tabs', {}), [])
+  await assert.rejects(peer.call('close', { tab: first.tab }), /Unknown or closed/)
+  assert.match(JSON.stringify(await peer.call('open', { url })), /"title":"dark"/)
+  assert.deepEqual(await client.call('tabs', {}), [first])
+  assert.match(JSON.stringify(await other.call('open', { url })), /"title":"first visit"/)
+  assert.deepEqual(await client.call('tabs', {}), [first])
+  await client.call('quit', {})
+  assert.deepEqual(await client.call('tabs', {}), [])
+  const reopened = await client.call('open', { url })
+  assert.match(JSON.stringify(reopened), /"title":"dark"/)
+  await assert.rejects(client.call('snapshot', { tab: first.tab }), /Unknown or closed/)
+})
+
 test('Pi codemode drives a real Chrome tab and samples web and local video', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pi-browser-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const path = join(dir, 'clip.mp4')
   execFileSync('ffmpeg', [
     '-v',
@@ -73,29 +123,32 @@ test('Pi codemode drives a real Chrome tab and samples web and local video', asy
   t.after(() => server.close())
   const address = server.address()
   assert(address && typeof address !== 'string')
-  const settingsManager = SettingsManager.inMemory({ defaultTools: ['+codemode'] })
-  const resourceLoader = new DefaultResourceLoader({
-    cwd: dir,
-    agentDir: dir,
-    settingsManager,
-    noExtensions: true,
-    additionalExtensionPaths: [fileURLToPath(new URL('../index.ts', import.meta.url))],
-    extensionFactories: [createCodemodeExtension()],
-  })
-  await resourceLoader.reload()
-  const { session } = await createAgentSession({
-    cwd: dir,
-    agentDir: dir,
-    settingsManager,
-    resourceLoader,
-    sessionManager: SessionManager.inMemory(),
-  })
-  t.after(async () => {
-    await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })
-    session.dispose()
-  })
-  await session.bindExtensions({})
-  session.agent.state.messages.push({
+  process.env.HOME = dir
+  process.env.PI_BROWSER_HEADED = process.env.TEST_HEADED ?? '0'
+  process.env.PI_BROWSER_PROFILE = 'temporary'
+  async function connect(sessionManager: SessionManager) {
+    const settingsManager = SettingsManager.inMemory({ defaultTools: ['+codemode'] })
+    const resourceLoader = new DefaultResourceLoader({
+      cwd: dir,
+      agentDir: dir,
+      settingsManager,
+      noExtensions: true,
+      additionalExtensionPaths: [fileURLToPath(new URL('../index.ts', import.meta.url))],
+      extensionFactories: [createCodemodeExtension()],
+    })
+    await resourceLoader.reload()
+    const { session } = await createAgentSession({
+      cwd: dir,
+      agentDir: dir,
+      settingsManager,
+      resourceLoader,
+      sessionManager,
+    })
+    await session.bindExtensions({})
+    return session
+  }
+  const manager = SessionManager.create(dir, dir)
+  manager.appendMessage({
     role: 'assistant',
     api: 'openai-responses',
     provider: 'test',
@@ -112,9 +165,19 @@ test('Pi codemode drives a real Chrome tab and samples web and local video', asy
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     },
   })
-  const cm = session.agent.state.tools.find((tool) => tool.name === 'codemode')
-  if (!cm) throw new Error('Codemode was not activated.')
+  let session = await connect(manager)
+  async function disconnect() {
+    await session.extensionRunner.emit({ type: 'session_shutdown', reason: 'quit' })
+    session.dispose()
+  }
+  t.after(async () => {
+    await new BrowserClient(manager.getSessionId(), 'smoke', join(dir, '.pi', 'browser')).call('quit', {})
+    await disconnect()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+  })
   const script = async (code: string) => {
+    const cm = session.agent.state.tools.find((tool) => tool.name === 'codemode')
+    if (!cm) throw new Error('Codemode was not activated.')
     const result = await cm.execute('browser-test', { code })
     const output = result.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n')
     assert.doesNotMatch(output, /Script error|Script failed/)
@@ -122,10 +185,19 @@ test('Pi codemode drives a real Chrome tab and samples web and local video', asy
   }
   const guide = await script(`return (await describeNamespace('browser')).instructions`)
   assert.match(guide.output, /Verify the outcome/)
+  await session.prompt('/browser-profile smoke')
   const { output } = await script(
     `const b=tools.browser; const {tab}=await b.open({url:'http://127.0.0.1:${address.port}'}); store('tab',tab); return await b.snapshot({tab})`,
   )
   assert.match(output, /Fixture/)
+  await session.reload()
+  assert.match((await script(`return await tools.browser.tabs({})`)).output, /Fixture/)
+  const file = manager.getSessionFile()
+  assert(file)
+  await disconnect()
+  session = await connect(SessionManager.open(file, dir))
+  const resumed = await script(`return await tools.browser.tabs({})`)
+  assert.match(resumed.output, /Fixture/)
   const ref = output.match(/button .*?ref=(e\d+)/)?.[1]
   assert(ref, output)
   const layout = await script(`const b=tools.browser, tab=load('tab');
@@ -155,7 +227,8 @@ test('Pi codemode drives a real Chrome tab and samples web and local video', asy
   assert.equal(detail.width, 1280)
   for (const image of result.images.slice(1, 3)) {
     const sheet = sharp(Buffer.from(image.data, 'base64'))
-    const frame = (left: number) => sheet.clone().extract({ left, top: 0, width: 320, height: 176 }).raw().toBuffer()
+    const frame = (left: number) =>
+      sheet.clone().extract({ left, top: 0, width: 320, height: 176 }).raw().toBuffer()
     const first = await frame(0)
     const second = await frame(320)
     const changed = first.reduce((n, v, i) => n + Number(Math.abs(v - second[i]) > 30), 0)

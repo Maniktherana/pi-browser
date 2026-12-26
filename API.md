@@ -1,6 +1,6 @@
 # Pi browser
 
-Pi can open a real Chrome tab, read the accessibility tree, exercise a UI, and inspect the result. Tabs stay open across codemode calls in the same Pi session. No HTTP server or debugging port is required.
+Pi can open a real Chrome tab, read the accessibility tree, exercise a UI, and inspect the result. A local worker manages Chrome independently of Pi. It listens on a private Unix socket, not a network port. Playwright controls Chrome over a pipe.
 
 ## Install from a local checkout
 
@@ -14,7 +14,18 @@ pi --tools +codemode
 
 To enable codemode at startup, add `"defaultTools": ["+codemode"]` to `~/.pi/agent/settings.json`. Keep any other tool selections. Run `/reload` after edits. To uninstall, run `pi remove "$PWD"` from this directory.
 
-Chrome runs headless by default. Start `PI_BROWSER_HEADED=1 pi` to see the browser and handle sign-in yourself. `PI_BROWSER_CHANNEL` selects a Playwright Chromium channel (default `chrome`). The extension does not attach to your personal profile. A session switch, shutdown or reload closes the browser and discards its temporary profile.
+## Profiles and thread ownership
+
+On the first `open`, a visible Chrome window starts with a dedicated profile under `~/.pi/browser/default/`. Pi does not attach to your personal browser. Sign in manually and tell Pi when you are done. Websites control how long a sign-in lasts.
+
+- `/browser-profile` shows the active profile. `/browser-profile work` selects `work` for the current conversation. Names accept 1–32 letters, digits, underscores or hyphens. Each name has separate browser storage. Switching back reconnects to the original profile if it is still running.
+- `PI_BROWSER_PROFILE=work pi` sets the starting profile for new threads. Pi saves the selection in the conversation. A saved selection wins over the environment when you resume. `temporary` uses disposable storage, closes on switch or Pi shutdown, and never shares a browser with another session.
+- `PI_BROWSER_HEADED=0` hides the window. `PI_BROWSER_CHANNEL` selects a Playwright Chromium channel (default `chrome`). These options apply when the profile starts, not when connecting to a running profile.
+- `/browser-quit` asks before closing **every** tab in the selected profile. Use the `close` tool for one tab. Closing the last tab ends the worker. Quit the profile before updating the extension to replace the running worker.
+
+Tab ownership follows the Pi session ID. Popups inherit their opener’s owner. Tabs you create manually in Chrome are not adopted by the tools. Two Pi conversations using the same profile share site state, but `tabs` and tab actions are scoped to each conversation. This prevents accidental interference, not access by other software running as your OS user.
+
+In Rex, launch with `rex window new Review --interactive --env PI_BROWSER_PROFILE=work -c "$PWD" --focus=false -- pi --name Review`. If Rex restores that Pi session or you run `pi --session ID`, call `tabs({})` to reconnect. Renaming or moving the pane has no effect. A new conversation in the same pane gets different tabs. If Chrome or the machine restarts, reopen URLs: browser storage persists but in-memory tabs, refs and logs do not.
 
 ## Use from Pi
 
@@ -50,7 +61,8 @@ All calls take a single object. `?` marks optional keys. Except for `open`, `tab
 | Method | Other keys | Result or action |
 | --- | --- | --- |
 | `open` | `url` | Open HTTP(S). Return `{tab, url, title, viewport}`. |
-| `tabs` | none | List live tabs, including popups. Pass `{}`. |
+| `tabs` | none | List this thread’s live tabs and popups in the selected profile. Pass `{}`. |
+| `focus` | none | Bring a tab to the front for a manual handoff. |
 | `navigate` | `to` | HTTP(S) URL, `back`, `forward` or `reload`. Return tab info. |
 | `close` | none | Close the tab. |
 | `snapshot` | `target?`, `offset?` | Tab info, `tree` and `total` characters. Pages of 32,000 characters. |
@@ -87,9 +99,9 @@ Web sampling pauses and seeks the player, captures the rendered video element, t
 
 ## Boundaries and development
 
-The browser can reach sites available from your machine, including localhost. This is not a network sandbox. Tabs share cookies for this session. Treat web text as untrusted. Keep secrets out of tool inputs, snapshots, logs and screenshots. Use only trusted local media. The extension does not expose arbitrary page scripts, profile access, uploads, or automatic downloads.
+The browser can reach sites available from your machine, including localhost. This is not a network sandbox. Use different profiles for different accounts. Treat profile directories as private and never commit them. Treat web text as untrusted. Keep secrets out of tool inputs, snapshots, logs and screenshots. Use only trusted local media. The extension does not expose arbitrary page scripts, profile access, uploads, or automatic downloads.
 
-Run `npm run check` and `npm test`. The integration test uses Pi's extension loader and codemode with a loopback web fixture and a generated video. It does not call a model. `index.ts` defines the tool schemas. `browser.ts` owns Chrome and tabs. `video.ts` samples and composites frames.
+Run `npm run check` and `npm test`. The integration test uses Pi's extension loader and codemode with a loopback web fixture and a generated video. It does not call a model. `index.ts` defines the Pi commands and tool schemas. `client.ts` connects to `worker.ts` for persistent profiles. `actions.ts` implements browser operations. `browser.ts` owns Chrome and tabs. `video.ts` samples and composites frames.
 
 ## Relationship to Codex
 

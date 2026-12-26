@@ -110,7 +110,9 @@ export async function videoSheet(page: Page, selector: string, range: Range, sig
             function ready() {
               clearTimeout(timer)
               if (Math.abs(el.currentTime - time) > 0.01) {
-                reject(new Error(`Player stopped at ${el.currentTime}s instead of ${time}s. Check seek support.`))
+                reject(
+                  new Error(`Player stopped at ${el.currentTime}s instead of ${time}s. Check seek support.`),
+                )
                 return
               }
               resolve()
