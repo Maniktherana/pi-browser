@@ -16,7 +16,7 @@ To enable codemode at startup, add `"defaultTools": ["+codemode"]` to `~/.pi/age
 
 ## Profiles and thread ownership
 
-On the first `open`, a visible Chrome window starts with a dedicated profile under `~/.pi/browser/default/`. Pi does not attach to your personal browser. Sign in manually and tell Pi when you are done. Websites control how long a sign-in lasts.
+On the first `open`, Pi starts headed Chrome without requesting foreground focus. New tabs open in the background. Window placement depends on the OS. Pi uses a dedicated profile under `~/.pi/browser/default/`. Pi does not attach to your personal browser. Sign in manually and tell Pi when you are done. Websites control how long a sign-in lasts.
 
 - `/browser-profile` shows the active profile. `/browser-profile work` selects `work` for the current conversation. Names accept 1–32 letters, digits, underscores or hyphens. Each name has separate browser storage. Switching back reconnects to the original profile if it is still running.
 - `PI_BROWSER_PROFILE=work pi` sets the starting profile for new threads. Pi saves the selection in the conversation. A saved selection wins over the environment when you resume. `temporary` uses disposable storage, closes on switch or Pi shutdown, and never shares a browser with another session.
@@ -62,7 +62,7 @@ All calls take a single object. `?` marks optional keys. Except for `open`, `tab
 | --- | --- | --- |
 | `open` | `url` | Open HTTP(S). Return `{tab, url, title, viewport}`. |
 | `tabs` | none | List this thread’s live tabs and popups in the selected profile. Pass `{}`. |
-| `focus` | none | Bring a tab to the front for a manual handoff. |
+| `focus` | none | Bring a tab to the front only at the user’s explicit request. |
 | `navigate` | `to` | HTTP(S) URL, `back`, `forward` or `reload`. Return tab info. |
 | `close` | none | Close the tab. |
 | `snapshot` | `target?`, `offset?` | Tab info, `tree` and `total` characters. Pages of 32,000 characters. |

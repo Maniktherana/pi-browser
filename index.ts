@@ -30,7 +30,7 @@ const range = {
 
 const tools = {
   open: {
-    description: 'Open HTTP(S) in a new tab. Returns tab ID, title, URL and viewport.',
+    description: 'Open HTTP(S) in a background tab. Returns tab ID, title, URL and viewport.',
     parameters: T.Object({ url: str }),
     outputSchema: T.Object(info),
   },
@@ -40,7 +40,7 @@ const tools = {
     outputSchema: T.Array(T.Object(info)),
   },
   focus: {
-    description: 'Bring one tab to the front for a manual handoff.',
+    description: 'Bring Chrome and this tab to the foreground only when the user explicitly asks to see it.',
     parameters: T.Object({ tab }),
     outputSchema: done,
   },

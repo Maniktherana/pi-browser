@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { chromium, type BrowserContext, type Locator, type Page } from 'playwright-core'
 
 export function webURL(input: string) {
@@ -25,12 +28,44 @@ export class BrowserSession {
   }
 
   private async launch() {
-    const context = await chromium.launchPersistentContext(this.directory, {
-      channel: process.env.PI_BROWSER_CHANNEL || 'chrome',
-      headless: process.env.PI_BROWSER_HEADED === '0',
-      viewport: { width: 1280, height: 800 },
-      acceptDownloads: false,
-    })
+    const headless = process.env.PI_BROWSER_HEADED === '0'
+    const directory = this.directory || (await mkdtemp(join(tmpdir(), 'pi-chrome-')))
+    const cleanup = async () => {
+      if (!this.directory) await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+    }
+    // Playwright's persistent launch opens and waits for a foreground about:blank.
+    // Skipping that startup path also means supplying the profile and pipe ourselves.
+    const context = await chromium
+      .launchPersistentContext(directory, {
+        channel: process.env.PI_BROWSER_CHANNEL || 'chrome',
+        headless,
+        ...(!headless && {
+          ignoreDefaultArgs: true,
+          args: [
+            `--user-data-dir=${directory}`,
+            '--remote-debugging-pipe',
+            '--no-startup-window',
+            '--no-first-run',
+            '--no-default-browser-check',
+            '--enable-automation',
+            '--disable-sync',
+            // Match Playwright's profile storage in headless mode and avoid native keychain prompts.
+            '--use-mock-keychain',
+            '--password-store=basic',
+            '--disable-popup-blocking',
+            '--disable-backgrounding-occluded-windows',
+            '--disable-background-timer-throttling',
+            '--disable-renderer-backgrounding',
+          ],
+        }),
+        viewport: { width: 1280, height: 800 },
+        acceptDownloads: false,
+      })
+      .catch(async (error) => {
+        await cleanup()
+        throw error
+      })
+    context.once('close', cleanup)
     context.setDefaultTimeout(5000)
     context.setDefaultNavigationTimeout(15000)
     context.once('close', () => {
@@ -76,7 +111,9 @@ export class BrowserSession {
     const initial = this.initial
     this.initial = undefined
     const page =
-      initial && !initial.isClosed() && initial.url() === 'about:blank' ? initial : await context.newPage()
+      initial && !initial.isClosed() && initial.url() === 'about:blank'
+        ? initial
+        : await context.newPage({ background: true })
     this.owners.set(page, thread)
     try {
       await page.goto(href, { waitUntil: 'domcontentloaded' })

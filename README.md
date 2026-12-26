@@ -23,7 +23,7 @@ Ask Pi:
 
 ## Sign in and resume
 
-Pi opens a visible Chrome window with its own `default` profile, separate from your personal Chrome. Sign in yourself. Chrome stays open when you quit or reload Pi. Resume the same Pi conversation to reconnect to its tabs.
+Pi opens tabs in the background in a dedicated Chrome profile called `default`, separate from your personal Chrome. Ask Pi to bring a tab forward when you want to see it or sign in yourself. Chrome stays open when you quit or reload Pi. Resume the same Pi conversation to reconnect to its tabs.
 
 - `/browser-profile` shows the selected profile. `/browser-profile work` switches this conversation to a separate profile and remembers it.
 - Threads using the same profile share site data and sign-ins. Each thread sees only its own tabs through the tools.
