@@ -61,7 +61,11 @@ test('Pi codemode drives a real Chrome tab and samples web and local video', asy
     } else {
       res.setHeader('Content-Type', 'text/html')
       res.end(
-        `<title>Fixture</title><input aria-label="Search"><button onclick="this.innerText='Done';console.log('clicked')">Go</button><video src="/clip.mp4" onloadeddata="this.className='ready'"></video>`,
+        `<title>Fixture</title>
+         <style>@media(max-width: 500px) { main { width: 160px; overflow: hidden } button { margin-left: 200px } }</style>
+         <input aria-label="Search">
+         <main><button onclick="this.innerText='Done';console.log('clicked')">Go</button></main>
+         <video src="/clip.mp4" onloadeddata="this.className='ready'"></video>`,
       )
     }
   })
@@ -117,13 +121,22 @@ test('Pi codemode drives a real Chrome tab and samples web and local video', asy
     return { output, images: result.content.filter((c) => c.type === 'image') }
   }
   const guide = await script(`return (await describeNamespace('browser')).instructions`)
-  assert.match(guide.output, /contactSheet/)
+  assert.match(guide.output, /Verify the outcome/)
   const { output } = await script(
     `const b=tools.browser; const {tab}=await b.open({url:'http://127.0.0.1:${address.port}'}); store('tab',tab); return await b.snapshot({tab})`,
   )
   assert.match(output, /Fixture/)
   const ref = output.match(/button .*?ref=(e\d+)/)?.[1]
   assert(ref, output)
+  const layout = await script(`const b=tools.browser, tab=load('tab');
+    for (const width of [390,1280]) {
+      await b.viewport({tab,width,height:800});
+      const {items:[parent,button]}=await b.inspect({tab,target:'main, button',styles:['overflow']});
+      const clipped=parent.styles.overflow==='hidden' && button.x >= parent.x + parent.width;
+      text(width + ':' + clipped);
+    }`)
+  assert.match(layout.output, /390:true/)
+  assert.match(layout.output, /1280:false/)
   const result = await script(`const b=tools.browser, tab=load('tab');
     await b.act({tab,action:'click',target:'${ref}'}); text(await b.logs({tab}));
     text(await b.inspect({tab,target:'button',styles:['display']}));
